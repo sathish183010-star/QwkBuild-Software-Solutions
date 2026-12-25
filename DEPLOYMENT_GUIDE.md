@@ -68,8 +68,11 @@ Suggested key setup on Windows, from PowerShell:
    it only to the GitHub secret form:
 
    ```powershell
-   ssh-keygen -t ed25519 -C "qwkbuild-github-actions" -f "$env:USERPROFILE\.ssh\qwkbuild-actions" -N ""
+   ssh-keygen -t ed25519 -C "qwkbuild-github-actions" -f "$env:USERPROFILE\.ssh\qwkbuild-actions"
    ```
+
+   When prompted for a passphrase, press Enter twice to leave it empty; the
+   GitHub Actions workflow uses the key non-interactively.
 
 2. Add the public key to the VM's `opc` account. Replace the existing-key path
    with the SSH key you already use to administer this instance:
