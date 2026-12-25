@@ -16,10 +16,10 @@ and other credentials are intentionally excluded.
   the table contains data.
 - The site is HTTP-only. HTTPS has not been configured because no domain was
   available during deployment.
-- GitHub Actions builds from the repository's `main` branch. The deployment
-  job uses a self-hosted runner on the OCI VM and remains disabled until the
-  runner is registered and the `OCI_RUNNER_ENABLED` repository variable is set.
-  Until then, the VM continues serving its existing deployment.
+- GitHub Actions builds from the repository's `main` branch. The self-hosted
+  runner service is active on the OCI VM under `/opt/actions-runner`; confirm
+  it shows **Idle** in GitHub before setting `OCI_RUNNER_ENABLED=true`. Until
+  then, the VM continues serving its existing deployment.
 - The OCI account, VCN, subnet, VM, and Autonomous Database existed before the
   deployment work. Account signup and some network details were not captured;
   unknown values are identified below instead of being guessed.
@@ -62,14 +62,26 @@ ranges. The deployment job is gated until `OCI_RUNNER_ENABLED` is set to
    and extraction commands. Keep the registration token private; it expires
    and should be entered only in the VM terminal, never in chat or source
    control.
-2. SSH to the VM as `opc` and run the runner setup commands in the runner
-   directory as `opc`, not as root. When configuring the runner, add the
-   custom label `qwkbuild-deploy` (for example, add
-   `--labels qwkbuild-deploy --unattended` to the generated `config.sh`
-   command).
-3. Install and start the runner as a service:
+2. SSH to the VM as `opc` and create the runner directory under `/opt`, not
+   under `/home/opc` (SELinux blocks systemd from executing runner files with
+   the home-directory label):
 
    ```bash
+   sudo install -d -o opc -g opc -m 0755 /opt/actions-runner
+   cd /opt/actions-runner
+   ```
+
+   In GitHub's **Download** commands, skip the generated directory-creation
+   commands (`mkdir actions-runner` and `cd actions-runner`) and run the
+   download, checksum verification, and extraction commands in
+   `/opt/actions-runner`. Run setup as `opc`, not as root. When configuring the
+   runner, add the custom label `qwkbuild-deploy` (for example, add
+   `--labels qwkbuild-deploy --unattended` to the generated `config.sh`
+   command).
+3. Restore SELinux labels, then install and start the runner as a service:
+
+   ```bash
+   sudo restorecon -RFv /opt/actions-runner
    sudo ./svc.sh install opc
    sudo ./svc.sh start
    ```
@@ -366,6 +378,7 @@ customer data over HTTP.
 | `network-access-type` was entered as a Cloud Shell command | It is an OCI data field, not a shell command; the database properties were read using the OCI CLI. |
 | `SELECT * FROM ENQUIRIES` in Database Actions showed no rows | The worksheet was signed in as `ADMIN`; use the schema-qualified `QWKBUILD_APP.ENQUIRIES` table to inspect application data. |
 | GitHub-hosted Actions deployment timed out connecting to VM port 22 | The connection timed out before SSH authentication; no VM deployment changes were made. Switched deployment to a self-hosted runner on the VM, avoiding inbound SSH from hosted runners. The Node.js deprecation annotation was a warning, not the cause. |
+| systemd runner service failed with `203/EXEC` and `Permission denied` | SELinux was enforcing and the runner under `/home/opc/actions-runner` had the `user_home_t` label. Moved it to `/opt/actions-runner`, restored SELinux labels, and reinstalled the service. |
 
 ## Remaining work and operational cautions
 
