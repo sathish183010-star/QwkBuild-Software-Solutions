@@ -10,6 +10,22 @@ admin-only API endpoints are not part of this project.
 For the recorded OCI configuration, deployment architecture, and troubleshooting
 history, see DEPLOYMENT_GUIDE.md.
 
+Automated GitHub deployment:
+- The `main` branch is the deployment source of truth. The GitHub Actions
+  workflow in `.github/workflows/deploy-oci.yml` builds the API and website
+  from the checked-out GitHub repository; it does not build from a developer's
+  computer.
+- Pushes to `main` that change website/API/deployment files run the build.
+  Deployment is skipped until the repository Actions secrets
+  `OCI_SSH_PRIVATE_KEY` and `OCI_KNOWN_HOSTS` and the repository variable
+  `OCI_HOST` are configured. Add the secrets first and set `OCI_HOST` last to
+  enable deployment. See DEPLOYMENT_GUIDE.md for setup steps.
+- The workflow keeps the Oracle wallet and `/etc/qwkbuild/qwkbuild-api.env`
+  on the VM. It deploys to the existing API and website directories, checks
+  health, and restores the previous files if deployment fails.
+- A manual run is available from the repository's **Actions** tab. Protect
+  `main` and restrict who can change workflow files or push deployment code.
+
 Backend:
 - backend/QwkBuild.Api — ASP.NET Core 10 API
 - backend/QwkBuild.Api/Features/Enquiries — enquiry endpoint, request, validation and handler
@@ -17,8 +33,8 @@ Backend:
 - backend/QwkBuild.Api/database/schema.sql — Oracle enquiries table
 - deploy/oracle-linux — systemd and Nginx deployment templates
 
-Deploy using the existing OCI Always Free VM and an Always Free Autonomous
-Database:
+Manual initial deployment or recovery using the existing OCI Always Free VM
+and an Always Free Autonomous Database:
 1. In OCI, create an Autonomous AI Database (also shown as Autonomous Database)
    in the same region. Choose an Always Free eligible configuration and confirm
    the Always Free label before provisioning. This VM's 1 GB RAM is better

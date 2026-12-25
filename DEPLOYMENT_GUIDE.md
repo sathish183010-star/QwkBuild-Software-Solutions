@@ -16,6 +16,10 @@ and other credentials are intentionally excluded.
   the table contains data.
 - The site is HTTP-only. HTTPS has not been configured because no domain was
   available during deployment.
+- GitHub Actions now builds from the repository's `main` branch. Its OCI
+  deployment step remains disabled until the repository secrets and `OCI_HOST`
+  variable described below are configured. Until then, the VM continues serving
+  its existing deployment.
 - The OCI account, VCN, subnet, VM, and Autonomous Database existed before the
   deployment work. Account signup and some network details were not captured;
   unknown values are identified below instead of being guessed.
@@ -36,6 +40,71 @@ ASP.NET Core API
 
 Port `5080` is loopback-only on the VM. The database connection is outbound from
 the VM; the database listener is not exposed as an inbound VM port.
+
+## GitHub Actions deployment
+
+The GitHub repository is the source of truth for subsequent builds:
+
+`https://github.com/sathish183010-star/QwkBuild-Software-Solutions`
+
+`.github/workflows/deploy-oci.yml` builds the .NET 10 API as a self-contained
+Linux x64 application and prepares a production website with a same-origin API
+base URL. It runs on pushes to `main` that change website, API, deployment, or
+workflow files. A manual run is also available under **GitHub → Actions**.
+
+The deployment step is intentionally skipped until `OCI_HOST` is set. Before
+enabling it, configure the following in **Repository → Settings → Secrets and
+variables → Actions**:
+
+| Name | Type | Value |
+|---|---|---|
+| `OCI_SSH_PRIVATE_KEY` | Repository secret | Private key for a deployment SSH key authorized for the VM's `opc` account. Use a dedicated key; do not paste it in chat or commit it. |
+| `OCI_KNOWN_HOSTS` | Repository secret | The verified known-hosts entry for `144.24.135.240`; this pins the VM host key and avoids accepting a key during workflow execution. |
+| `OCI_HOST` | Repository variable | `144.24.135.240`. Set this last; its presence enables deployment. |
+
+Suggested key setup on Windows, from PowerShell:
+
+1. Generate a deployment-only key pair. Keep the private key local and provide
+   it only to the GitHub secret form:
+
+   ```powershell
+   ssh-keygen -t ed25519 -C "qwkbuild-github-actions" -f "$env:USERPROFILE\.ssh\qwkbuild-actions" -N ""
+   ```
+
+2. Add the public key to the VM's `opc` account. Replace the existing-key path
+   with the SSH key you already use to administer this instance:
+
+   ```powershell
+   Get-Content "$env:USERPROFILE\.ssh\qwkbuild-actions.pub" |
+     ssh -i "C:\path\to\your-existing-oci-key" opc@144.24.135.240 "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"
+   ```
+
+3. In the repository's **Settings → Secrets and variables → Actions**, create
+   `OCI_SSH_PRIVATE_KEY` from the contents of `qwkbuild-actions` and
+   `OCI_KNOWN_HOSTS` from the already trusted host-key entry on the
+   administrator's computer. To display the existing entry:
+
+   ```powershell
+   ssh-keygen -F 144.24.135.240 -f "$env:USERPROFILE\.ssh\known_hosts"
+   ```
+
+   If there is no trusted entry, verify the VM host-key fingerprint through a
+   trusted SSH/OCI console before adding a `ssh-keyscan` result. Never disable
+   strict host-key checking.
+
+4. Create the repository variable `OCI_HOST` with value `144.24.135.240`.
+   After that, pushes to `main` that match the workflow's source paths build
+   and deploy from GitHub. Check the workflow run in **Actions**; a
+   `DEPLOY_SUCCESS` message confirms that the VM health checks passed.
+
+The workflow uses SSH as `opc`, which has passwordless sudo on this VM. Anyone
+able to change the workflow or push deployment code to `main` can therefore
+deploy privileged code. Protect `main` and limit repository write access. The
+workflow replaces contents only under `/opt/qwkbuild/api` and
+`/var/www/qwkbuild`, backs up the previous files for rollback during deployment,
+and does not replace the VM's wallet or `/etc/qwkbuild/qwkbuild-api.env`.
+GitHub Actions secrets are required; database credentials and wallet contents
+must remain on the VM.
 
 ## OCI account and region
 
@@ -238,10 +307,12 @@ SELinux required two deployment considerations:
 
 Do not open port `5080` to work around an Nginx or SELinux issue.
 
-## Deployment sequence
+## Initial/manual deployment sequence
 
 This is the sequence used for the application layer; the account and core OCI
-network resources were already present.
+network resources were already present. For normal subsequent releases, use
+the GitHub Actions deployment above after configuring its repository secrets
+and variable.
 
 1. Publish the API from the project root using the .NET 10 SDK:
 
@@ -302,6 +373,8 @@ customer data over HTTP.
 
 ## Remaining work and operational cautions
 
+- Configure the GitHub Actions secrets and `OCI_HOST` repository variable to
+  enable automatic deployment from `main`.
 - Configure a domain and TLS certificate, allow TCP `443`, and redirect HTTP to
   HTTPS before collecting real contact information.
 - Verify the actual VCN CIDR, subnet CIDR, route table, Internet Gateway, and
