@@ -12,7 +12,13 @@ if [[ ! "$site_host" =~ ^[A-Za-z0-9.-]+$ ]]; then
   exit 2
 fi
 
-stage="/tmp/qwkbuild-deploy-${deploy_id}"
+stage="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+expected_stage="${RUNNER_TEMP:-}/qwkbuild-release-${deploy_id}"
+if [[ -z "${RUNNER_TEMP:-}" || "$stage" != "$expected_stage" ]]; then
+  echo "Deployment artifact is not in the expected runner temporary directory." >&2
+  exit 2
+fi
+
 backup="/tmp/qwkbuild-deploy-backup-${deploy_id}"
 api_dir="/opt/qwkbuild/api"
 web_dir="/var/www/qwkbuild"
@@ -22,13 +28,17 @@ nginx_file="/etc/nginx/conf.d/qwkbuild.conf"
 for required in \
   "$stage/api/QwkBuild.Api" \
   "$stage/site/index.html" \
-  "$stage/deploy/qwkbuild-api.service" \
-  "$stage/deploy/nginx-qwkbuild.conf"; do
+  "$stage/qwkbuild-api.service" \
+  "$stage/nginx-qwkbuild.conf"; do
   if [[ ! -f "$required" ]]; then
     echo "Missing deployment input: $required" >&2
     exit 1
   fi
 done
+if [[ ! -x "$stage/api/QwkBuild.Api" ]]; then
+  echo "The published API executable lost its executable permission." >&2
+  exit 1
+fi
 
 if [[ ! -d "$api_dir" || ! -d "$web_dir" || ! -f "$service_file" || ! -f "$nginx_file" ]]; then
   echo "Expected existing QwkBuild deployment paths were not found." >&2
@@ -67,8 +77,8 @@ trap rollback ERR
 sudo systemctl stop qwkbuild-api
 sudo rsync -a --delete "$stage/api/" "$api_dir/"
 sudo rsync -a --delete "$stage/site/" "$web_dir/"
-sudo install -m 0644 "$stage/deploy/qwkbuild-api.service" "$service_file"
-sudo install -m 0644 "$stage/deploy/nginx-qwkbuild.conf" "$nginx_file"
+sudo install -m 0644 "$stage/qwkbuild-api.service" "$service_file"
+sudo install -m 0644 "$stage/nginx-qwkbuild.conf" "$nginx_file"
 sudo chown -R qwkbuild:qwkbuild "$api_dir"
 sudo chown -R nginx:nginx "$web_dir"
 sudo restorecon -RF "$api_dir" "$web_dir"
@@ -82,5 +92,6 @@ curl -fsS --max-time 15 -H "Host: ${site_host}" http://127.0.0.1/health > /dev/n
 curl -fsS --max-time 15 -H "Host: ${site_host}" http://127.0.0.1/ > /dev/null
 
 trap - ERR
-sudo rm -rf "$backup" "$stage"
+sudo rm -rf "$backup"
+rm -rf "$stage"
 echo "DEPLOY_SUCCESS=${deploy_id}"

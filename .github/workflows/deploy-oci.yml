@@ -44,45 +44,45 @@ jobs:
           cp -a index.html styles.css api-config.js js images assets "$RUNNER_TEMP/qwkbuild-site/"
           sed -i 's|window.QWKBUILD_API_BASE_URL = .*;|window.QWKBUILD_API_BASE_URL = "";|' "$RUNNER_TEMP/qwkbuild-site/api-config.js"
 
-      - name: Deploy to OCI
-        if: ${{ vars.OCI_HOST != '' }}
-        env:
-          OCI_HOST: ${{ vars.OCI_HOST }}
-          OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
-          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+      - name: Assemble deployment artifact
         run: |
           set -euo pipefail
-
-          if [[ ! "$OCI_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
-            echo "::error::OCI_HOST must be an IPv4 address or DNS hostname."
-            exit 1
-          fi
-          if [[ -z "$OCI_SSH_PRIVATE_KEY" || -z "$OCI_KNOWN_HOSTS" ]]; then
-            echo "::error::Add OCI_SSH_PRIVATE_KEY and OCI_KNOWN_HOSTS repository secrets before enabling deployment."
-            exit 1
-          fi
-
-          key_file="$RUNNER_TEMP/qwkbuild-oci-key"
-          known_hosts_file="$RUNNER_TEMP/qwkbuild-known-hosts"
-          install -m 700 -d "$HOME/.ssh"
-          printf '%s\n' "$OCI_SSH_PRIVATE_KEY" > "$key_file"
-          printf '%s\n' "$OCI_KNOWN_HOSTS" > "$known_hosts_file"
-          chmod 600 "$key_file" "$known_hosts_file"
-
-          ssh_command="ssh -i $key_file -o IdentitiesOnly=yes -o UserKnownHostsFile=$known_hosts_file -o StrictHostKeyChecking=yes -o BatchMode=yes"
-          remote="opc@$OCI_HOST"
-          deploy_id="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          remote_stage="/tmp/qwkbuild-deploy-${deploy_id}"
-
-          ssh -i "$key_file" -o IdentitiesOnly=yes -o UserKnownHostsFile="$known_hosts_file" -o StrictHostKeyChecking=yes -o BatchMode=yes \
-            "$remote" "mkdir -p '$remote_stage/api' '$remote_stage/site' '$remote_stage/deploy'"
-          rsync -az --delete -e "$ssh_command" publish/ "$remote:$remote_stage/api/"
-          rsync -az --delete -e "$ssh_command" "$RUNNER_TEMP/qwkbuild-site/" "$remote:$remote_stage/site/"
-          rsync -az -e "$ssh_command" \
-            deploy/oracle-linux/deploy-from-github.sh \
+          release_dir="$RUNNER_TEMP/qwkbuild-release"
+          mkdir -p "$release_dir/api" "$release_dir/site"
+          cp -a publish/. "$release_dir/api/"
+          cp -a "$RUNNER_TEMP/qwkbuild-site/." "$release_dir/site/"
+          cp deploy/oracle-linux/deploy-from-github.sh \
             deploy/oracle-linux/qwkbuild-api.service \
             deploy/oracle-linux/nginx-qwkbuild.conf \
-            "$remote:$remote_stage/deploy/"
+            "$release_dir/"
+          tar -czf "$RUNNER_TEMP/qwkbuild-release.tar.gz" -C "$release_dir" .
 
-          ssh -i "$key_file" -o IdentitiesOnly=yes -o UserKnownHostsFile="$known_hosts_file" -o StrictHostKeyChecking=yes -o BatchMode=yes \
-            "$remote" "bash '$remote_stage/deploy/deploy-from-github.sh' '$deploy_id' '$OCI_HOST'"
+      - name: Upload deployment artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwkbuild-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qwkbuild-release.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    if: ${{ vars.OCI_RUNNER_ENABLED == 'true' && vars.OCI_HOST != '' }}
+    runs-on: [self-hosted, linux, x64, qwkbuild-deploy]
+    steps:
+      - name: Download deployment artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: qwkbuild-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qwkbuild-artifact
+
+      - name: Deploy locally on OCI VM
+        env:
+          OCI_HOST: ${{ vars.OCI_HOST }}
+        run: |
+          set -euo pipefail
+          deploy_id="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          release_dir="$RUNNER_TEMP/qwkbuild-release-${deploy_id}"
+          mkdir -p "$release_dir"
+          tar -xzf "$RUNNER_TEMP/qwkbuild-artifact/qwkbuild-release.tar.gz" -C "$release_dir"
+          bash "$release_dir/deploy-from-github.sh" "$deploy_id" "$OCI_HOST"

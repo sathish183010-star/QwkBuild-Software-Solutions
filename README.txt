@@ -12,19 +12,19 @@ history, see DEPLOYMENT_GUIDE.md.
 
 Automated GitHub deployment:
 - The `main` branch is the deployment source of truth. The GitHub Actions
-  workflow in `.github/workflows/deploy-oci.yml` builds the API and website
-  from the checked-out GitHub repository; it does not build from a developer's
-  computer.
-- Pushes to `main` that change website/API/deployment files run the build.
-  Deployment is skipped until the repository Actions secrets
-  `OCI_SSH_PRIVATE_KEY` and `OCI_KNOWN_HOSTS` and the repository variable
-  `OCI_HOST` are configured. Add the secrets first and set `OCI_HOST` last to
-  enable deployment. See DEPLOYMENT_GUIDE.md for setup steps.
+  workflow in `.github/workflows/deploy-oci.yml` builds from GitHub on a
+  hosted runner, then deploys locally through a self-hosted runner on the OCI
+  VM. It does not build from a developer's computer or require inbound SSH
+  access from GitHub.
+- Register the VM runner with the `qwkbuild-deploy` label, then set repository
+  variables `OCI_HOST=144.24.135.240` and `OCI_RUNNER_ENABLED=true`. No GitHub
+  Actions SSH secrets are required for this method. See DEPLOYMENT_GUIDE.md.
 - The workflow keeps the Oracle wallet and `/etc/qwkbuild/qwkbuild-api.env`
-  on the VM. It deploys to the existing API and website directories, checks
-  health, and restores the previous files if deployment fails.
+  on the VM. It backs up deployed files, checks health, and restores the prior
+  files if deployment fails.
 - A manual run is available from the repository's **Actions** tab. Protect
-  `main` and restrict who can change workflow files or push deployment code.
+  `main`, limit who can change workflow files or push deployment code, and do
+  not run untrusted pull-request workflows on the self-hosted runner.
 
 Backend:
 - backend/QwkBuild.Api — ASP.NET Core 10 API

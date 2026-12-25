@@ -16,10 +16,10 @@ and other credentials are intentionally excluded.
   the table contains data.
 - The site is HTTP-only. HTTPS has not been configured because no domain was
   available during deployment.
-- GitHub Actions now builds from the repository's `main` branch. Its OCI
-  deployment step remains disabled until the repository secrets and `OCI_HOST`
-  variable described below are configured. Until then, the VM continues serving
-  its existing deployment.
+- GitHub Actions builds from the repository's `main` branch. The deployment
+  job uses a self-hosted runner on the OCI VM and remains disabled until the
+  runner is registered and the `OCI_RUNNER_ENABLED` repository variable is set.
+  Until then, the VM continues serving its existing deployment.
 - The OCI account, VCN, subnet, VM, and Autonomous Database existed before the
   deployment work. Account signup and some network details were not captured;
   unknown values are identified below instead of being guessed.
@@ -48,66 +48,58 @@ The GitHub repository is the source of truth for subsequent builds:
 `https://github.com/sathish183010-star/QwkBuild-Software-Solutions`
 
 `.github/workflows/deploy-oci.yml` builds the .NET 10 API as a self-contained
-Linux x64 application and prepares a production website with a same-origin API
-base URL. It runs on pushes to `main` that change website, API, deployment, or
-workflow files. A manual run is also available under **GitHub → Actions**.
+Linux x64 application on a GitHub-hosted runner and prepares a production
+website with a same-origin API base URL. It uploads a short-lived artifact,
+then a self-hosted Linux x64 runner on the OCI VM downloads and deploys it
+locally. This avoids opening inbound SSH to GitHub's changing hosted-runner IP
+ranges. The deployment job is gated until `OCI_RUNNER_ENABLED` is set to
+`true`.
 
-The deployment step is intentionally skipped until `OCI_HOST` is set. Before
-enabling it, configure the following in **Repository → Settings → Secrets and
-variables → Actions**:
+### Register the runner on the OCI VM
 
-| Name | Type | Value |
-|---|---|---|
-| `OCI_SSH_PRIVATE_KEY` | Repository secret | Private key for a deployment SSH key authorized for the VM's `opc` account. Use a dedicated key; do not paste it in chat or commit it. |
-| `OCI_KNOWN_HOSTS` | Repository secret | The verified known-hosts entry for `144.24.135.240`; this pins the VM host key and avoids accepting a key during workflow execution. |
-| `OCI_HOST` | Repository variable | `144.24.135.240`. Set this last; its presence enables deployment. |
+1. In the repository, open **Settings → Actions → Runners → New self-hosted
+   runner**, select **Linux** and **x64**, and follow GitHub's current download
+   and extraction commands. Keep the registration token private; it expires
+   and should be entered only in the VM terminal, never in chat or source
+   control.
+2. SSH to the VM as `opc` and run the runner setup commands in the runner
+   directory as `opc`, not as root. When configuring the runner, add the
+   custom label `qwkbuild-deploy` (for example, add
+   `--labels qwkbuild-deploy --unattended` to the generated `config.sh`
+   command).
+3. Install and start the runner as a service:
 
-Suggested key setup on Windows, from PowerShell:
-
-1. Generate a deployment-only key pair. Keep the private key local and provide
-   it only to the GitHub secret form:
-
-   ```powershell
-   ssh-keygen -t ed25519 -C "qwkbuild-github-actions" -f "$env:USERPROFILE\.ssh\qwkbuild-actions"
+   ```bash
+   sudo ./svc.sh install opc
+   sudo ./svc.sh start
    ```
 
-   When prompted for a passphrase, press Enter twice to leave it empty; the
-   GitHub Actions workflow uses the key non-interactively.
+4. Confirm the runner appears **Idle** in the repository's Runners page. Under
+   **Settings → Secrets and variables → Actions → Variables**, set:
 
-2. Add the public key to the VM's `opc` account. Replace the existing-key path
-   with the SSH key you already use to administer this instance:
+   | Name | Value |
+   |---|---|
+   | `OCI_HOST` | `144.24.135.240` |
+   | `OCI_RUNNER_ENABLED` | `true` |
 
-   ```powershell
-   Get-Content "$env:USERPROFILE\.ssh\qwkbuild-actions.pub" |
-     ssh -i "C:\path\to\your-existing-oci-key" opc@144.24.135.240 "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"
-   ```
+5. From **Actions → Build and deploy to OCI → Run workflow**, select `main`.
+   A successful deployment prints `DEPLOY_SUCCESS` after API and website health
+   checks. Matching future pushes to `main` deploy automatically.
 
-3. In the repository's **Settings → Secrets and variables → Actions**, create
-   `OCI_SSH_PRIVATE_KEY` from the contents of `qwkbuild-actions` and
-   `OCI_KNOWN_HOSTS` from the already trusted host-key entry on the
-   administrator's computer. To display the existing entry:
+The runner connects outbound to GitHub; no new public SSH ingress rule is
+needed. It runs as `opc`, which has passwordless sudo on this VM, so anyone
+able to push deployment code to `main` can execute privileged deployment
+commands. Protect `main`, restrict repository write access, and do not add
+untrusted pull-request workflows to this self-hosted runner. The deployment
+replaces contents only under `/opt/qwkbuild/api` and `/var/www/qwkbuild`,
+backs up the previous files for rollback, and leaves the wallet and
+`/etc/qwkbuild/qwkbuild-api.env` untouched.
 
-   ```powershell
-   ssh-keygen -F 144.24.135.240 -f "$env:USERPROFILE\.ssh\known_hosts"
-   ```
-
-   If there is no trusted entry, verify the VM host-key fingerprint through a
-   trusted SSH/OCI console before adding a `ssh-keyscan` result. Never disable
-   strict host-key checking.
-
-4. Create the repository variable `OCI_HOST` with value `144.24.135.240`.
-   After that, pushes to `main` that match the workflow's source paths build
-   and deploy from GitHub. Check the workflow run in **Actions**; a
-   `DEPLOY_SUCCESS` message confirms that the VM health checks passed.
-
-The workflow uses SSH as `opc`, which has passwordless sudo on this VM. Anyone
-able to change the workflow or push deployment code to `main` can therefore
-deploy privileged code. Protect `main` and limit repository write access. The
-workflow replaces contents only under `/opt/qwkbuild/api` and
-`/var/www/qwkbuild`, backs up the previous files for rollback during deployment,
-and does not replace the VM's wallet or `/etc/qwkbuild/qwkbuild-api.env`.
-GitHub Actions secrets are required; database credentials and wallet contents
-must remain on the VM.
+The previous hosted-runner SSH approach used the repository secrets
+`OCI_SSH_PRIVATE_KEY` and `OCI_KNOWN_HOSTS`; this self-hosted workflow does not
+use them. After confirming the runner deployment works, remove those unused
+secrets and remove the matching public key from the VM's
+`/home/opc/.ssh/authorized_keys` if you added it for that approach.
 
 ## OCI account and region
 
@@ -373,11 +365,12 @@ customer data over HTTP.
 | Schema DDL failed with `ORA-01031` after granting only `CREATE TABLE` | Temporarily granted both `CREATE TABLE` and `CREATE SEQUENCE`, applied the schema, and revoked both. |
 | `network-access-type` was entered as a Cloud Shell command | It is an OCI data field, not a shell command; the database properties were read using the OCI CLI. |
 | `SELECT * FROM ENQUIRIES` in Database Actions showed no rows | The worksheet was signed in as `ADMIN`; use the schema-qualified `QWKBUILD_APP.ENQUIRIES` table to inspect application data. |
+| GitHub-hosted Actions deployment timed out connecting to VM port 22 | The connection timed out before SSH authentication; no VM deployment changes were made. Switched deployment to a self-hosted runner on the VM, avoiding inbound SSH from hosted runners. The Node.js deprecation annotation was a warning, not the cause. |
 
 ## Remaining work and operational cautions
 
-- Configure the GitHub Actions secrets and `OCI_HOST` repository variable to
-  enable automatic deployment from `main`.
+- Register the self-hosted runner and set `OCI_RUNNER_ENABLED=true` to enable
+  automatic deployment from `main`.
 - Configure a domain and TLS certificate, allow TCP `443`, and redirect HTTP to
   HTTPS before collecting real contact information.
 - Verify the actual VCN CIDR, subnet CIDR, route table, Internet Gateway, and
