@@ -1,0 +1,16 @@
+@QwkBuildApi = http://localhost:5080
+
+### Health check
+GET {{QwkBuildApi}}/health
+
+### Submit an enquiry (creates a test enquiry row)
+POST {{QwkBuildApi}}/api/enquiries
+Content-Type: application/json
+
+{
+  "name": "Local API test",
+  "email": "local-test@example.com",
+  "mobileNumber": "+919876543210",
+  "company": "QwkBuild development",
+  "message": "Test the enquiry submission endpoint."
+}
