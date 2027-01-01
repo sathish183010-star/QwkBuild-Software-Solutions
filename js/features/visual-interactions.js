@@ -13,7 +13,7 @@ export function initializeVisualInteractions(reducedMotion) {
 
   const siteLoader = document.getElementById("siteLoader");
   if (siteLoader) {
-    const minimumVisibleTime = reducedMotion.matches ? 400 : 1000;
+    const minimumVisibleTime = reducedMotion.matches ? 1200 : 3000;
     const loaderStartedAt = performance.now();
     let dismissalScheduled = false;
 
@@ -29,7 +29,7 @@ export function initializeVisualInteractions(reducedMotion) {
     } else {
       window.addEventListener("load", dismissLoader, { once: true });
     }
-    window.setTimeout(dismissLoader, 2500);
+    window.setTimeout(dismissLoader, 3500);
   }
 
   const aboutSection = document.querySelector(".about-section");
